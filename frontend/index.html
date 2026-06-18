@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Frankfurt Urban Intelligence 3D</title>
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js"></script>
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet"/>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', sans-serif; }
+  #map { width: 100vw; height: 100vh; }
+
+  #chat-panel {
+    position: fixed; top: 20px; right: 20px;
+    width: 340px; background: rgba(255,255,255,0.95);
+    border-radius: 16px; padding: 16px;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.15);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(0,0,0,0.08);
+    z-index: 999;
+  }
+
+  #chat-title {
+    font-size: 12px; font-weight: 700;
+    color: #4f46e5; letter-spacing: 0.08em;
+    text-transform: uppercase; margin-bottom: 12px;
+    display: flex; align-items: center; gap: 6px;
+  }
+
+  #chat-messages {
+    max-height: 220px; overflow-y: auto;
+    margin-bottom: 12px; display: flex;
+    flex-direction: column; gap: 8px;
+  }
+
+  .msg-user {
+    background: #4f46e5; color: #fff;
+    padding: 8px 12px; border-radius: 12px 12px 2px 12px;
+    font-size: 12px; align-self: flex-end; max-width: 85%;
+    line-height: 1.4;
+  }
+
+  .msg-ai {
+    background: #f1f5f9; color: #1e293b;
+    padding: 8px 12px; border-radius: 12px 12px 12px 2px;
+    font-size: 12px; align-self: flex-start; max-width: 85%;
+    line-height: 1.4;
+  }
+
+  .msg-loading {
+    background: #f1f5f9; color: #94a3b8;
+    padding: 8px 12px; border-radius: 12px 12px 12px 2px;
+    font-size: 12px; align-self: flex-start;
+  }
+
+  #chat-input-row { display: flex; gap: 8px; }
+
+  #chat-input {
+    flex: 1; padding: 8px 12px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px; color: #1e293b;
+    font-size: 12px; outline: none;
+    transition: border 0.2s;
+  }
+  #chat-input:focus { border-color: #4f46e5; }
+  #chat-input::placeholder { color: #94a3b8; }
+
+  #chat-send {
+    padding: 8px 14px; background: #4f46e5;
+    border: none; border-radius: 8px;
+    color: #fff; font-size: 13px;
+    cursor: pointer; font-weight: 700;
+    transition: background 0.2s;
+  }
+  #chat-send:hover { background: #4338ca; }
+  #chat-send:disabled { background: #c7d2fe; cursor: not-allowed; }
+
+  #info-panel {
+    position: fixed; top: 20px; left: 20px;
+    background: rgba(255,255,255,0.92);
+    border-radius: 12px; padding: 14px 18px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(0,0,0,0.08);
+    z-index: 999;
+  }
+  #info-panel h1 { font-size: 15px; color: #4f46e5; font-weight: 700; margin-bottom: 2px; }
+  #info-panel p { color: #64748b; font-size: 11px; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="info-panel">
+  <h1>Frankfurt Urban 3D</h1>
+  <p>AI-powered city intelligence</p>
+</div>
+
+<div id="chat-panel">
+  <div id="chat-title">✦ Ask anything about Frankfurt</div>
+  <div id="chat-messages">
+    <div class="msg-ai">Hi! Ask me anything about Frankfurt. Try: "show tall buildings", "fly to Sachsenhausen" or "what is the Westend known for?"</div>
+  </div>
+  <div id="chat-input-row">
+    <input type="text" id="chat-input" placeholder="Ask about the city..." />
+    <button id="chat-send" onclick="sendMessage()">→</button>
+  </div>
+</div>
+
+<script>
+const API_BASE = window.location.origin;
+let map;
+
+async function initMap() {
+  const configRes = await fetch(`${API_BASE}/api/config`);
+  const config = await configRes.json();
+  mapboxgl.accessToken = config.mapbox_token;
+
+  map = new mapboxgl.Map({
+    container: 'map',
+    style: 'mapbox://styles/mapbox/light-v11',
+    center: [8.6821, 50.1109],
+    zoom: 15,
+    pitch: 50,
+    bearing: -17.6,
+    antialias: true
+  });
+
+  map.addControl(new mapboxgl.NavigationControl());
+
+  map.on('style.load', () => {
+    const layers = map.getStyle().layers;
+    const labelLayerId = layers.find(
+      layer => layer.type === 'symbol' && layer.layout['text-field']
+    )?.id;
+
+    map.addLayer({
+      id: '3d-buildings',
+      source: 'composite',
+      'source-layer': 'building',
+      filter: ['==', 'extrude', 'true'],
+      type: 'fill-extrusion',
+      minzoom: 12,
+      paint: {
+        'fill-extrusion-color': [
+          'interpolate', ['linear'], ['get', 'height'],
+          0, '#cbd5e1',
+          50, '#94a3b8',
+          100, '#64748b',
+          200, '#4f46e5'
+        ],
+        'fill-extrusion-height': ['get', 'height'],
+        'fill-extrusion-base': ['get', 'min_height'],
+        'fill-extrusion-opacity': 0.85
+      }
+    }, labelLayerId);
+  });
+}
+
+initMap();
+
+document.getElementById('chat-input').addEventListener('keypress', e => {
+  if (e.key === 'Enter') sendMessage();
+});
+
+function addMessage(text, type) {
+  const div = document.createElement('div');
+  div.className = type === 'user' ? 'msg-user' : type === 'loading' ? 'msg-loading' : 'msg-ai';
+  div.textContent = text;
+  div.id = type === 'loading' ? 'loading-msg' : '';
+  const messages = document.getElementById('chat-messages');
+  messages.appendChild(div);
+  messages.scrollTop = messages.scrollHeight;
+  return div;
+}
+
+async function sendMessage() {
+  const input = document.getElementById('chat-input');
+  const btn = document.getElementById('chat-send');
+  const text = input.value.trim();
+  if (!text) return;
+
+  addMessage(text, 'user');
+  input.value = '';
+  btn.disabled = true;
+  addMessage('...', 'loading');
+
+  try {
+    const response = await fetch(`${API_BASE}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text })
+    });
+
+    const data = await response.json();
+    document.getElementById('loading-msg')?.remove();
+    const reply = data.reply || 'Sorry, I could not process that.';
+    const action = data.action;
+    const params = data.params || {};
+
+    if (action === 'flyTo') {
+      if (params.address) {
+        try {
+          const geoRes = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(params.address + ', Frankfurt am Main')}&format=json&limit=1`, {
+            headers: { 'User-Agent': 'FrankfurtUrban3D/1.0' }
+          });
+          const geoData = await geoRes.json();
+          if (geoData.length > 0) {
+            map.flyTo({ center: [parseFloat(geoData[0].lon), parseFloat(geoData[0].lat)], zoom: 17, pitch: 60, duration: 2000 });
+          }
+        } catch(e) { console.error(e); }
+      } else {
+        map.flyTo({ center: [params.lon, params.lat], zoom: params.zoom || 15, pitch: 60, duration: 2000 });
+      }
+    } else if (action === 'changeColor') {
+      map.setPaintProperty('3d-buildings', 'fill-extrusion-color', params.color);
+    } else if (action === 'filterHeight') {
+      map.setFilter('3d-buildings', ['>=', ['get', 'height'], params.minHeight || 0]);
+      map.setPaintProperty('3d-buildings', 'fill-extrusion-color', [
+        'interpolate', ['linear'], ['get', 'height'],
+        params.minHeight || 0, '#fbbf24', 150, '#f97316', 200, '#ef4444'
+      ]);
+    } else if (action === 'reset') {
+      map.flyTo({ center: [8.6821, 50.1109], zoom: 13, pitch: 50, bearing: -17.6, duration: 2000 });
+      map.setFilter('3d-buildings', null);
+      map.setPaintProperty('3d-buildings', 'fill-extrusion-color', [
+        'interpolate', ['linear'], ['get', 'height'],
+        0, '#cbd5e1', 50, '#94a3b8', 100, '#64748b', 200, '#4f46e5'
+      ]);
+    }
+
+    addMessage(reply, 'ai');
+
+  } catch (err) {
+    document.getElementById('loading-msg')?.remove();
+    addMessage('Connection error. Please try again.', 'ai');
+  }
+
+  btn.disabled = false;
+}
+</script>
+</body>
+</html>
