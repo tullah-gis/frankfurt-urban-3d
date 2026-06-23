@@ -217,6 +217,10 @@ function handleReset() {
 
 async function handleShowBodenrichtwerte(params) {
   await loadOverlayLayers();
+  if (!overlayLoaded) {
+    addMessage('Die Kartendaten werden noch geladen. Bitte in einem Moment erneut versuchen.', 'ai');
+    return;
+  }
   switchOverlay('bodenrichtwerte');
   const filter = params.maxValue ? ['<=', ['get', 'bodenrichtwert'], params.maxValue]
                : params.minValue ? ['>=', ['get', 'bodenrichtwert'], params.minValue]
@@ -226,6 +230,10 @@ async function handleShowBodenrichtwerte(params) {
 
 async function handleShowQualityIndex(params) {
   await loadOverlayLayers();
+  if (!overlayLoaded) {
+    addMessage('Die Kartendaten werden noch geladen. Bitte in einem Moment erneut versuchen.', 'ai');
+    return;
+  }
   switchOverlay('quality');
   const filter = params.maxValue ? ['<=', ['get', 'quality_index'], params.maxValue]
                : params.minValue ? ['>=', ['get', 'quality_index'], params.minValue]
