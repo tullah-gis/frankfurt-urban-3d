@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+groq
+sqlalchemy
+psycopg2-binary
+geopandas
+OWSLib
+requests
+python-dotenv
+shapely
+pyproj
+fiona

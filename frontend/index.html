@@ -8,16 +8,16 @@
 <link href="https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css" rel="stylesheet"/>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  body { font-family: 'Segoe UI', sans-serif; }
-  #map { width: 100vw; height: 100vh; }
+  body { font-family: 'Segoe UI', sans-serif; display: flex; height: 100vh; overflow: hidden; }
+  #map { flex: 1; height: 100vh; }
 
   #chat-panel {
-    position: fixed; top: 20px; right: 20px;
-    width: 340px; background: rgba(255,255,255,0.95);
-    border-radius: 16px; padding: 16px;
-    box-shadow: 0 8px 32px rgba(0,0,0,0.15);
-    backdrop-filter: blur(10px);
-    border: 1px solid rgba(0,0,0,0.08);
+    width: 360px; height: 100vh; flex-shrink: 0;
+    background: #ffffff;
+    padding: 80px 20px 80px;
+    box-shadow: -4px 0 20px rgba(0,0,0,0.08);
+    border-left: 1px solid rgba(0,0,0,0.08);
+    display: flex; flex-direction: column;
     z-index: 999;
   }
 
@@ -29,7 +29,7 @@
   }
 
   #chat-messages {
-    max-height: 220px; overflow-y: auto;
+    flex: 1; overflow-y: auto;
     margin-bottom: 12px; display: flex;
     flex-direction: column; gap: 8px;
   }
@@ -53,6 +53,18 @@
     padding: 8px 12px; border-radius: 12px 12px 12px 2px;
     font-size: 12px; align-self: flex-start;
   }
+
+  #suggestion-chips {
+    display: flex; flex-direction: column; gap: 6px;
+    margin-bottom: 12px;
+  }
+  .chip {
+    text-align: left; padding: 9px 12px;
+    background: #f8fafc; border: 1px solid #e2e8f0;
+    border-radius: 8px; font-size: 12px; color: #334155;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .chip:hover { background: #eef2ff; border-color: #4f46e5; color: #4f46e5; }
 
   #chat-input-row { display: flex; gap: 8px; }
 
@@ -88,6 +100,16 @@
   }
   #info-panel h1 { font-size: 15px; color: #4f46e5; font-weight: 700; margin-bottom: 2px; }
   #info-panel p { color: #64748b; font-size: 11px; }
+
+  .frankfurt-popup .mapboxgl-popup-content {
+    border-radius: 12px;
+    padding: 14px 16px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.18);
+    border: 1px solid rgba(0,0,0,0.06);
+  }
+  .frankfurt-popup .mapboxgl-popup-tip {
+    border-top-color: #fff;
+  }
 </style>
 </head>
 <body>
@@ -102,7 +124,15 @@
 <div id="chat-panel">
   <div id="chat-title">✦ Ask anything about Frankfurt</div>
   <div id="chat-messages">
-    <div class="msg-ai">Hi! Ask me anything about Frankfurt. Try: "show tall buildings", "fly to Sachsenhausen" or "what is the Westend known for?"</div>
+    <div class="msg-ai">Hi! I can control this 3D map and answer questions about Frankfurt. Try one of these, or type your own:</div>
+  </div>
+  <div id="suggestion-chips">
+    <button class="chip" onclick="quickSend('fly to Sachsenhausen')">📍 Fly to a district</button>
+    <button class="chip" onclick="quickSend('show tall buildings')">🏙️ Show tall buildings</button>
+    <button class="chip" onclick="quickSend('show land values')">💶 Show land values</button>
+    <button class="chip" onclick="quickSend('show quality of life index')">✦ Show quality of life</button>
+    <button class="chip" onclick="quickSend('what is the Westend known for?')">💬 Ask about a district</button>
+    <button class="chip" onclick="quickSend('make all buildings blue')">🎨 Recolor buildings</button>
   </div>
   <div id="chat-input-row">
     <input type="text" id="chat-input" placeholder="Ask about the city..." />
@@ -110,137 +140,7 @@
   </div>
 </div>
 
-<script>
-const API_BASE = window.location.origin;
-let map;
 
-async function initMap() {
-  const configRes = await fetch(`${API_BASE}/api/config`);
-  const config = await configRes.json();
-  mapboxgl.accessToken = config.mapbox_token;
-
-  map = new mapboxgl.Map({
-    container: 'map',
-    style: 'mapbox://styles/mapbox/light-v11',
-    center: [8.6821, 50.1109],
-    zoom: 15,
-    pitch: 50,
-    bearing: -17.6,
-    antialias: true
-  });
-
-  map.addControl(new mapboxgl.NavigationControl());
-
-  map.on('style.load', () => {
-    const layers = map.getStyle().layers;
-    const labelLayerId = layers.find(
-      layer => layer.type === 'symbol' && layer.layout['text-field']
-    )?.id;
-
-    map.addLayer({
-      id: '3d-buildings',
-      source: 'composite',
-      'source-layer': 'building',
-      filter: ['==', 'extrude', 'true'],
-      type: 'fill-extrusion',
-      minzoom: 12,
-      paint: {
-        'fill-extrusion-color': [
-          'interpolate', ['linear'], ['get', 'height'],
-          0, '#cbd5e1',
-          50, '#94a3b8',
-          100, '#64748b',
-          200, '#4f46e5'
-        ],
-        'fill-extrusion-height': ['get', 'height'],
-        'fill-extrusion-base': ['get', 'min_height'],
-        'fill-extrusion-opacity': 0.85
-      }
-    }, labelLayerId);
-  });
-}
-
-initMap();
-
-document.getElementById('chat-input').addEventListener('keypress', e => {
-  if (e.key === 'Enter') sendMessage();
-});
-
-function addMessage(text, type) {
-  const div = document.createElement('div');
-  div.className = type === 'user' ? 'msg-user' : type === 'loading' ? 'msg-loading' : 'msg-ai';
-  div.textContent = text;
-  div.id = type === 'loading' ? 'loading-msg' : '';
-  const messages = document.getElementById('chat-messages');
-  messages.appendChild(div);
-  messages.scrollTop = messages.scrollHeight;
-  return div;
-}
-
-async function sendMessage() {
-  const input = document.getElementById('chat-input');
-  const btn = document.getElementById('chat-send');
-  const text = input.value.trim();
-  if (!text) return;
-
-  addMessage(text, 'user');
-  input.value = '';
-  btn.disabled = true;
-  addMessage('...', 'loading');
-
-  try {
-    const response = await fetch(`${API_BASE}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text })
-    });
-
-    const data = await response.json();
-    document.getElementById('loading-msg')?.remove();
-    const reply = data.reply || 'Sorry, I could not process that.';
-    const action = data.action;
-    const params = data.params || {};
-
-    if (action === 'flyTo') {
-      if (params.address) {
-        try {
-          const geoRes = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(params.address + ', Frankfurt am Main')}&format=json&limit=1`, {
-            headers: { 'User-Agent': 'FrankfurtUrban3D/1.0' }
-          });
-          const geoData = await geoRes.json();
-          if (geoData.length > 0) {
-            map.flyTo({ center: [parseFloat(geoData[0].lon), parseFloat(geoData[0].lat)], zoom: 17, pitch: 60, duration: 2000 });
-          }
-        } catch(e) { console.error(e); }
-      } else {
-        map.flyTo({ center: [params.lon, params.lat], zoom: params.zoom || 15, pitch: 60, duration: 2000 });
-      }
-    } else if (action === 'changeColor') {
-      map.setPaintProperty('3d-buildings', 'fill-extrusion-color', params.color);
-    } else if (action === 'filterHeight') {
-      map.setFilter('3d-buildings', ['>=', ['get', 'height'], params.minHeight || 0]);
-      map.setPaintProperty('3d-buildings', 'fill-extrusion-color', [
-        'interpolate', ['linear'], ['get', 'height'],
-        params.minHeight || 0, '#fbbf24', 150, '#f97316', 200, '#ef4444'
-      ]);
-    } else if (action === 'reset') {
-      map.flyTo({ center: [8.6821, 50.1109], zoom: 13, pitch: 50, bearing: -17.6, duration: 2000 });
-      map.setFilter('3d-buildings', null);
-      map.setPaintProperty('3d-buildings', 'fill-extrusion-color', [
-        'interpolate', ['linear'], ['get', 'height'],
-        0, '#cbd5e1', 50, '#94a3b8', 100, '#64748b', 200, '#4f46e5'
-      ]);
-    }
-
-    addMessage(reply, 'ai');
-
-  } catch (err) {
-    document.getElementById('loading-msg')?.remove();
-    addMessage('Connection error. Please try again.', 'ai');
-  }
-
-  btn.disabled = false;
-}
-</script>
+<script src="/static/app.js"></script>
 </body>
 </html>

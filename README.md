@@ -1,3 +1,12 @@
+---
+title: Frankfurt Urban 3D
+emoji: 🏙️
+colorFrom: blue
+colorTo: purple
+sdk: docker
+pinned: false
+---
+
 # Frankfurt Urban Intelligence 3D
 
 Eine KI-gesteuerte interaktive 3D-Stadtkarte von Frankfurt am Main.
