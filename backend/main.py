@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 # Pydantic: validiert die eingehenden JSON-Daten automatisch
 from pydantic import BaseModel
 # Groq: Client für das LLM (Llama 3.3 70B)
-from groq import Groq
+from groq import Groq, RateLimitError
 # SQLAlchemy: Verbindung zur Supabase PostgreSQL-Datenbank
 from sqlalchemy import create_engine, text
 # OWSLib: ruft Geodaten vom WFS-Dienst des Geoportals Hessen ab
@@ -15,7 +15,6 @@ from owslib.wfs import WebFeatureService
 # GeoPandas: verarbeitet und transformiert Geodaten (Polygone, Koordinatensysteme)
 import geopandas as gpd
 import threading
-import requests
 import os
 import json
 from io import BytesIO
@@ -37,7 +36,7 @@ app.add_middleware(
 )
 
 # ── Konfiguration ──────────────────────────────────────────────────────────────
-GROQ_MODEL      = "llama-3.3-70b-versatile"
+GROQ_MODEL      = "llama-3.1-8b-instant"
 GROQ_MAX_TOKENS = 300  # maximale Antwortlänge des LLM in Tokens
 
 # Groq-Client mit API-Key aus der .env
@@ -221,23 +220,6 @@ def parse_llm_response(raw: str) -> dict:
         return {"reply": raw, "actions": []}
 
 
-def geocode_address(address: str):
-    """Wandelt eine Adresse in Koordinaten (lon, lat) um.
-    Nutzt die öffentliche Nominatim-API von OpenStreetMap — kein API-Key nötig."""
-    try:
-        res = requests.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={"q": f"{address}, Frankfurt am Main", "format": "json", "limit": 1},
-            headers={"User-Agent": "FrankfurtUrban3D/1.0"},
-        )
-        data = res.json()
-        if data:
-            return float(data[0]["lon"]), float(data[0]["lat"])
-    except Exception:
-        pass
-    return None
-
-
 # Pydantic-Modell: stellt sicher dass der Request-Body ein "message"-Feld enthält
 class ChatRequest(BaseModel):
     message: str
@@ -256,26 +238,19 @@ def get_config():
 def chat(req: ChatRequest):
     """Herzstück der App: leitet die Nutzernachricht ans LLM weiter
     und gibt die strukturierte JSON-Antwort (reply + actions) zurück."""
-    response = client.chat.completions.create(
-        model=GROQ_MODEL,
-        max_tokens=GROQ_MAX_TOKENS,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},  # definiert Verhalten des LLM
-            {"role": "user",   "content": req.message},    # Nutzereingabe aus dem Chat
-        ],
-    )
-    raw = response.choices[0].message.content.strip()
-    return parse_llm_response(raw)
-
-
-@app.get("/api/geocode")
-def geocode(address: str):
-    """Geocodiert eine Adresse zu lon/lat-Koordinaten.
-    Wird vom Frontend genutzt wenn das LLM eine Straßenadresse zurückgibt."""
-    coords = geocode_address(address)
-    if coords:
-        return {"lon": coords[0], "lat": coords[1]}
-    return {"error": "Address not found"}
+    try:
+        response = client.chat.completions.create(
+            model=GROQ_MODEL,
+            max_tokens=GROQ_MAX_TOKENS,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user",   "content": req.message},
+            ],
+        )
+        raw = response.choices[0].message.content.strip()
+        return parse_llm_response(raw)
+    except RateLimitError:
+        return {"reply": "Das Tageslimit der KI ist erreicht. Bitte versuche es in einigen Minuten erneut.", "actions": []}
 
 
 @app.get("/api/bodenrichtwerte")
